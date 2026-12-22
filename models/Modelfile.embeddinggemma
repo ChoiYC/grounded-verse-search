@@ -1,0 +1,5 @@
+# Registers a local EmbeddingGemma-300M GGUF (Q8_0) with Ollama under the name used by the code:
+#   ollama create embeddinggemma-local -f models/Modelfile.embeddinggemma
+# Put the GGUF file next to this Modelfile first. EmbeddingGemma is provided under and subject
+# to the Gemma Terms of Use: https://ai.google.dev/gemma/terms
+FROM ./embeddinggemma-300M-Q8_0.gguf
