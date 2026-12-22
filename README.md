@@ -110,3 +110,7 @@ python -m versesearch.mcp_server               # local MCP server on stdio
 - **EmbeddingGemma** is provided under and subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms. **Gemma 4** is used through Ollama under its own terms.
 
 This is an independent prototype, not affiliated with or endorsed by Holy Algorithm.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The data keeps its own terms: the topic dataset is CC BY 4.0, the World English Bible is public domain, and EmbeddingGemma is subject to the Gemma Terms of Use (see above). The stored model replies in `data/cache/` quote the public-domain World English Bible.
