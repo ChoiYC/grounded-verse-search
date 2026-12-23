@@ -1,74 +1,68 @@
-# Situation → Bible verses, without made-up quotes
+# Find a Bible verse for a situation, without misquoting it
 
-A small, reproducible prototype that does two things:
+Type what is going on in your life, such as "I have a job interview tomorrow and I'm scared", and this prototype finds verses that fit.
 
-1. **Finds verses for a situation.** "I have a job interview tomorrow and I'm scared" → the five most relevant verses.
-2. **Keeps the model from misquoting Scripture by design.** The model never writes verse text. It picks numbered candidates and writes one sentence on why each fits. Code inserts the verse text from a public-domain Bible. A deterministic verifier checks every sentence, and if a check fails the errors go back to the model, at most twice.
-
-Everything runs locally with [Ollama](https://ollama.com): `gemma4:e4b` for chat and EmbeddingGemma-300M for embeddings. No API keys, no network calls beyond `localhost`. It is not deployed anywhere.
-
-The searchable verses and the answer key come from an open Bible topic dataset published on Zenodo under CC BY 4.0 (see [Data and attribution](#data-and-attribution)).
-
-## Results (measured)
-
-87 everyday situations that I wrote (3 for each of the dataset's 29 topics; no situation contains its topic word), 451 searchable verses, one full run of about 16 minutes on a Windows PC. Every model reply and embedding is stored in [data/cache/](data/cache/), so `python eval/run_eval.py` reproduces these exact numbers without calling a model. Full output: [results/results.md](results/results.md); every answer: [results/details.jsonl](results/details.jsonl).
-
-### 1. Made-up quotes: free-form vs constrained
-
-Free-form: the model is asked to recommend 3 verses and *quote them exactly as worded in the World English Bible (WEB)*. Constrained: the pipeline above, with the same model choosing from 8 retrieved candidates. Both are checked by the same verifier against the WEB text.
-
-| | Free-form (model quotes from memory) | Constrained (model picks numbers, code inserts text) |
-|---|---|---|
-| Verse citations | 277 | 261 |
-| Exact WEB text (or reference only, verse exists) | 44 | 261 |
-| Close to the verse but not its text (another translation or a paraphrase) | 207 | 0 |
-| Wording not found in the cited verse | 26 | 0 |
-| Verse does not exist | 0 | 0 |
-| **Citations blocked by the verifier** | **233 (84.1%)** | **0 (0.0%)** |
-| Answers with at least one blocked citation | 85 of 87 (97.7%) | 0 of 87 |
-
-What this shows, and what it does not:
-
-- The small model **never cited a verse that does not exist**. Its failure was quoting other wording (in the replies I read, often a modern translation's) while saying it was WEB. For example, it quoted Jeremiah 29:11 as "plans to prosper you and not to harm you" when the WEB text reads "thoughts of peace, and not of evil". In an app that shows one specific translation, that is still a wrong quote.
-- "Close" vs "not found" is a word-overlap heuristic. The verifier knows only the WEB text, so it cannot tell whether a non-matching quote is another real translation or invented wording. Both are blocked.
-- In the constrained pipeline, 3 of 87 first replies had a problem. All three picked a candidate number that did not exist (13 or 14 of 8). No explanation contained a quote or another reference. Each problem was fixed by a single retry. None needed the fallback, which drops the bad explanation and keeps the verse.
-
-### 2. Retrieval: situation → top 5 verses
-
-A verse counts as relevant if it (or an overlapping range) is listed under the situation's topic in the dataset's `topic_verses`.
-
-| Method | Hit@5 | Precision@5 | MRR@5 |
-|---|---|---|---|
-| Baseline: keyword (BM25) | 43.7% | 12.6% | 0.266 |
-| Embeddings only (EmbeddingGemma) | **79.3%** | **40.7%** | **0.592** |
-| Hybrid: BM25 + embeddings (reciprocal rank fusion) | 56.3% | 23.0% | 0.426 |
-| Hybrid + rerank by gemma4:e4b | 69.0% | 32.6% | 0.559 |
-
-I planned "hybrid + rerank" as the improved method, and **it was not the best**. People describe situations in everyday words ("my chest gets tight when I check my email") that rarely appear in Scripture, so keyword search is weak here. Equal-weight fusion gives that weak ranking the same vote as the embedding ranking and pulls it down. I kept the fusion settings I chose before running (RRF k=60, no tuning), because tuning on these same 87 situations would overstate the result. The next step would be to weight or drop BM25 and measure that on a separate set of situations. The constrained pipeline above draws its candidates from the hybrid ranking, so a better retriever would also improve the picks. Currently 79 of 261 picks (30.3%) are on the situation's own topic list.
+Language models often get the wording of a verse wrong when they quote from memory. So here the model never writes verse text. It only picks, and code does the quoting.
 
 ## How it works
 
 ```
-situation ──► retrieve candidates ──► model picks numbers + 1 sentence each ──► code inserts verse text
-                (BM25 / embeddings)        (JSON schema-constrained)                (World English Bible)
-                                                     ▲                                       │
-                                                     └── errors (max 2 retries) ◄── verifier checks each sentence
+"I have a job interview tomorrow and I'm scared"
+        │
+        ▼
+1. Search          finds 8 verses that may fit
+        │
+        ▼
+2. Model picks     chooses 3 by number, writes one sentence on why each fits  ◄──┐
+        │                                                                        │
+        ▼                                                                        │ try again
+3. Code checks     looks for wrong quotes or references in those sentences  ─────┘ (at most twice)
+        │
+        ▼
+4. Code inserts    adds the exact verse text from the World English Bible (WEB)
 ```
 
-**Pipeline, not agent.** The code fixes the order of the steps and the model fills in one step, inside a bounded check-and-retry loop. The model never decides which tool to call. When an assistant such as ChatGPT or Claude calls this search as a tool, the roles flip: the assistant is the agent, and what an app team builds is the tool it calls (an MCP server). `versesearch/mcp_server.py` sketches that tool.
+It runs on your own computer with small, free models. It is a prototype and is not deployed anywhere.
 
-| File | What it does |
+## What I found
+
+I wrote 87 everyday situations and tested two questions.
+
+**Does this stop wrong quotes?** Yes, in this test.
+
+| | Quotes that did not match the Bible text |
 |---|---|
-| [versesearch/verifier.py](versesearch/verifier.py) | Deterministic citation check: parses references and quotes, compares the text letter by letter (case, punctuation and quote styles normalised), and labels each citation exact / no_quote / near / mismatch / unknown_reference. |
-| [versesearch/pipeline.py](versesearch/pipeline.py) | Free-form baseline prompt; constrained pick-numbers pipeline with verification, at most 2 retries, and a safe fallback. |
-| [versesearch/retrieval.py](versesearch/retrieval.py) | Corpus building, BM25, EmbeddingGemma search, RRF hybrid, rerank with the chat model, scoring. |
-| [versesearch/mcp_server.py](versesearch/mcp_server.py) | Local MCP server (stdio, JSON-RPC 2.0, no SDK) exposing one tool, `search_verses(situation, k)`, that returns verse text from the Bible file, not from a model. |
-| [eval/run_eval.py](eval/run_eval.py), [eval/situations.jsonl](eval/situations.jsonl) | The evaluation and its 87 situations. |
-| [tests/](tests/) | 46 tests. The verifier and pipeline tests were written before the code they test, and two regressions found in the first full run are pinned as `test_D1_*` and `test_D2_*`. No model is needed to run them. |
+| The model quotes from memory | 233 of 277 (84%) |
+| The model picks, code inserts the text | **0 of 261** |
+
+The model never cited a verse that does not exist. Its mistake was the wording: it often quoted something close to another translation while calling it the WEB.
+
+**Which search finds fitting verses?** Searching by meaning worked best.
+
+| Search method | Situations with a fitting verse in the top 5 |
+|---|---|
+| Matching words (BM25) | 44% |
+| Matching meaning (embeddings) | **79%** |
+| Both combined | 56% |
+| Both combined, then reordered by the model | 69% |
+
+I expected the last one to win, and it did not. People say "my chest gets tight when I check my email", and those words rarely appear in Scripture, so word matching pulled the combined results down. Step 2 still picks from the combined search results, so switching it to meaning-only search is the next thing to try.
+
+**Keep in mind:** I wrote all 87 situations myself, the search covers 451 verses rather than the whole Bible, and the model is a small one. The 84% says little about large commercial models. The zero comes from the design, because the model has no way to put its own wording in as verse text.
+
+Full tables, design notes and limitations are in [docs/details.md](docs/details.md). Every model answer is in [results/details.jsonl](results/details.jsonl).
+
+## Where to look in the code
+
+- [versesearch/pipeline.py](versesearch/pipeline.py): the four steps above
+- [versesearch/verifier.py](versesearch/verifier.py): the quote checker
+- [versesearch/retrieval.py](versesearch/retrieval.py): the search methods
+- [versesearch/mcp_server.py](versesearch/mcp_server.py): lets an AI assistant call the search as a tool (runs locally)
+- [eval/run_eval.py](eval/run_eval.py): the test behind the numbers
 
 ## Run it
 
-Requires Python 3.9+ and Ollama.
+You need Python 3.9+ and [Ollama](https://ollama.com). No API keys. The stored model replies are included, so you can rebuild the numbers without running a model.
 
 ```sh
 pip install -r requirements.txt
@@ -85,23 +79,6 @@ python eval/run_eval.py --no-cache           # ask the models again (about 16 mi
 python eval/run_eval.py --limit 5            # quick check
 python -m versesearch.mcp_server               # local MCP server on stdio
 ```
-
-## Limitations
-
-- **Small, single-author test set.** 87 situations written by one person, all used for testing; no held-out tuning set. Scores come from one deterministic run (temperature 0, seed 7).
-- **Same source for the search space and the answer key.** The searchable verses are exactly the 451 references in the dataset, not the whole Bible, which makes retrieval easier than in production. To limit leakage, the index holds only verse text plus the `verse_meanings` notes; topic names, topic answers and `topic_verses` are used only for scoring.
-- **Strict topic labels.** Each situation is scored against one topic. Topics overlap (Fear / Anxiety / Courage, Comfort / Grief), so a fitting verse from a neighbouring topic counts as a miss.
-- **A small local model is not a commercial model.** gemma4:e4b's rate of wrong quotes says little about the rate of a large hosted model. The point is the structure: when the model only picks numbers, it has no way to put wrong text in the answer, whatever its size.
-- **One translation.** The verifier checks against WEB only. A production check would use the translation the app actually shows.
-- **On-device cost.** The embedding model is about 330 MB as Q8_0, large for a mobile app. Whether situation embeddings would run on a server, from precomputed tables, or in an on-device model is a product decision this prototype does not make.
-- The dataset's own notes say its content was drafted with AI assistance and edited by its publisher, and has not been reviewed by a theologian.
-
-## Next steps
-
-- **Retrieval:** weight or drop BM25 in the fusion and feed the constrained pipeline from the best retriever, measured on a separate set of situations.
-- **Scoring:** let a situation count verses from closely related topics, or have people label relevance directly.
-- **Verifier:** check against the translation an app actually displays, and against more than one translation to tell "other translation" from "invented wording".
-- **Tool use:** have the MCP tool return verse text and instruct the calling assistant to quote only that text, then measure quote accuracy through the tool the same way.
 
 ## Data and attribution
 
